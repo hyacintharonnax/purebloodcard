@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>纯血巫师牌 (联机版)</title>
+    <!-- 引入 Socket.io 客户端 -->
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        :root {
+            --bg-dark: #120e15;
+            --panel-bg: #1c1524;
+            --gold: #d4af37;
+            --gold-dim: #8b7322;
+            --emerald: #28a745;
+            --crimson: #dc3545;
+            --text-main: #e8e2d2;
+            --border-color: #4a3c31;
+            --shadow-gold: 0 0 15px rgba(212, 175, 55, 0.4);
+            var(--gem-red): #e53935;
+            var(--gem-yellow): #fbc02d;
+            var(--gem-blue): #1e88e5;
+        }
+        body { margin: 0; padding: 0; background: radial-gradient(circle at center, #241b2d 0%, var(--bg-dark) 100%); color: var(--text-main); font-family: 'Georgia', serif; overflow: hidden; display: flex; }
+        #layout-wrapper { display: flex; width: 100vw; height: 100vh; }
+        
+        /* 匹配遮罩层 */
+        #lobby-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.85); z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+        #lobby-overlay h1 { color: var(--gold); font-size: 40px; margin-bottom: 20px; text-shadow: var(--shadow-gold); }
+        #lobby-overlay p { font-size: 20px; color: #aaa; }
+
+        /* 左侧边栏 */
+        #sidebar { width: 300px; background-color: var(--panel-bg); border-right: 2px solid var(--gold-dim); padding: 25px 20px; box-sizing: border-box; overflow-y: auto; font-size: 15px; line-height: 1.6; }
+        #sidebar h2 { color: var(--gold); text-align: center; margin-top: 0; font-size: 22px; border-bottom: 1px solid var(--gold-dim); padding-bottom: 10px; }
+        #sidebar h4 { color: #bfa671; margin-bottom: 5px; font-size: 16px; }
+        #sidebar ul { padding-left: 20px; margin-top: 5px; }
+        #sidebar li { margin-bottom: 8px; color: #ccc; }
+        #sidebar .highlight { color: var(--crimson); font-weight: bold; }
+
+        /* 右侧主游戏区 */
+        #main-content { flex: 1; display: flex; flex-direction: column; align-items: center; position: relative; }
+        header { text-align: center; padding: 15px; color: var(--gold); font-size: 28px; font-weight: bold; letter-spacing: 3px; text-shadow: var(--shadow-gold); }
+        #game-board { display: grid; grid-template-columns: 1fr 2fr 1fr; grid-template-rows: 1fr 1.8fr 1.2fr; gap: 15px; width: 95%; max-width: 1100px; height: 82vh; margin-top: 10px; }
+        .player-area { background: linear-gradient(145deg, rgba(30, 24, 40, 0.8), rgba(20, 15, 25, 0.9)); border: 1px solid var(--border-color); border-radius: 12px; padding: 10px 15px; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; transition: all 0.3s ease; }
+        .active-picker { border-color: var(--gold) !important; box-shadow: var(--shadow-gold) !important; transform: scale(1.03); z-index: 10; }
+        .player-info { font-size: 15px; margin-bottom: 8px; text-align: center; color: #d4af37; }
+        .score-display { font-size: 20px; font-weight: bold; color: #fff; }
+        
+        .inventory-container { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 10px; min-height: 20px; width: 100%; }
+        .color-gem { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.5); box-shadow: 0 0 5px currentColor; }
+        .gem-red { background: #e53935; color: #e53935; }
+        .gem-yellow { background: #fbc02d; color: #fbc02d; }
+        .gem-blue { background: #1e88e5; color: #1e88e5; }
+
+        /* UI Slot 映射: 0(下), 1(左), 2(上), 3(右) */
+        #player-area-2 { grid-column: 2; grid-row: 1; }
+        #player-area-1 { grid-column: 1; grid-row: 2; }
+        #player-area-3 { grid-column: 3; grid-row: 2; }
+        #player-area-0 { grid-column: 2; grid-row: 3; border-color: var(--gold-dim); background: linear-gradient(145deg, rgba(45, 35, 60, 0.9), rgba(25, 20, 35, 0.9)); }
+
+        #center-zone { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(10, 8, 15, 0.6); border: 2px dashed var(--gold-dim); border-radius: 50%; padding: 20px; box-shadow: inset 0 0 40px rgba(0,0,0,0.8); }
+        .card-container { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+
+        .card { width: 60px; height: 90px; background: linear-gradient(135deg, #3a2e4d, #221a2e); border: 2px solid var(--gold-dim); border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: bold; color: var(--text-main); cursor: pointer; transition: all 0.3s; box-shadow: 0 4px 8px rgba(0,0,0,0.5); }
+        .card.hidden { background: repeating-linear-gradient(45deg, #1f182b, #1f182b 10px, #2a213a 10px, #2a213a 20px); color: transparent; border-color: #332844; cursor: default;}
+        .card.played { transform: translateY(-25px); border-color: var(--gold); box-shadow: var(--shadow-gold); background: linear-gradient(135deg, #5c4a75, #3a2e4d); cursor: default;}
+        .card.used { opacity: 0.15; cursor: not-allowed; pointer-events: none; filter: grayscale(100%); }
+        #player-area-0 .card.interactive:not(.played):not(.used):hover { transform: translateY(-12px); border-color: #fff; box-shadow: 0 8px 16px rgba(255,255,255,0.2); }
+
+        .loot-card { width: 85px; height: 135px; font-size: 34px; border-radius: 10px; transition: all 0.4s; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: 'Courier New', Courier, monospace; background: linear-gradient(to bottom, #1a1a1a, #0d0d0d); border: 2px solid var(--border-color); color: #777; opacity: 0.8; }
+        .loot-card.red { color: #e53935; border-color: #e53935; }
+        .loot-card.yellow { color: #fbc02d; border-color: #fbc02d; }
+        .loot-card.blue { color: #1e88e5; border-color: #1e88e5; }
+        .loot-card.selectable { opacity: 1; cursor: pointer; background: linear-gradient(to bottom, #2a2211, #110d05); text-shadow: 0 0 10px currentColor; }
+        .loot-card.red.selectable { box-shadow: 0 0 15px rgba(229, 57, 53, 0.4); animation: pulse-red 2s infinite; }
+        .loot-card.yellow.selectable { box-shadow: 0 0 15px rgba(251, 192, 45, 0.4); animation: pulse-yellow 2s infinite; }
+        .loot-card.blue.selectable { box-shadow: 0 0 15px rgba(30, 136, 229, 0.4); animation: pulse-blue 2s infinite; }
+        .loot-card.selectable:hover { transform: translateY(-15px) scale(1.08); border-color: #fff; color: #fff; box-shadow: 0 0 25px rgba(255,255,255,0.5) !important; z-index: 5; }
+        .loot-card.taken { opacity: 0.3; transform: scale(0.9); background: transparent; border: 2px dashed #4a3c31; color: transparent !important; pointer-events: none; animation: none !important; box-shadow: none !important; }
+
+        #action-log { margin-top: 20px; width: 80%; height: 80px; overflow-y: auto; background: rgba(0,0,0,0.5); border: 1px solid var(--border-color); padding: 10px 15px; border-radius: 8px; font-size: 15px; color: #bfa671; text-align: center; }
+        #action-log p { margin: 6px 0; }
+        .round-indicator { position: absolute; top: 20px; left: 30px; color: var(--gold); font-weight: bold; font-size: 20px; border: 1px solid var(--gold-dim); padding: 5px 15px; border-radius: 15px; background: rgba(0,0,0,0.5); }
+        .reveal-anim { animation: flipIn 0.6s ease forwards; }
+
+        @keyframes flipIn { 0% { transform: rotateY(90deg) scale(0.9); opacity: 0; } 100% { transform: rotateY(0deg) scale(1); opacity: 1; } }
+        @keyframes pulse-red { 0%, 100% { box-shadow: 0 0 5px rgba(229,57,53,0.3); } 50% { box-shadow: 0 0 20px rgba(229,57,53,0.7); } }
+        @keyframes pulse-yellow { 0%, 100% { box-shadow: 0 0 5px rgba(251,192,45,0.3); } 50% { box-shadow: 0 0 20px rgba(251,192,45,0.7); } }
+        @keyframes pulse-blue { 0%, 100% { box-shadow: 0 0 5px rgba(30,136,229,0.3); } 50% { box-shadow: 0 0 20px rgba(30,136,229,0.7); } }
+        ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: #111; } ::-webkit-scrollbar-thumb { background: var(--gold-dim); border-radius: 3px; }
+    </style>
+</head>
+<body>
+    <div id="lobby-overlay">
+        <h1>纯血巫师牌</h1>
+        <p id="lobby-msg">正在连接黑市网络...</p>
+    </div>
+
+    <div id="layout-wrapper">
+        <div id="sidebar">
+            <h2>📜 纯血巫师牌规则</h2>
+            <p style="text-align:center; color:#888;">“高雅的表象下，是暗流涌动的贪婪。”</p>
+            <hr style="border-color: #4a3c31; margin: 15px 0;">
+            <h4>1. 暗咒博弈</h4>
+            <p>每回合中央将展示4件【纯色牌】。各家族暗扣1张魔力牌(1-6)参与博弈。共5个回合，有1张牌永远无法打出。</p>
+            <h4>2. 挑选顺位</h4>
+            <ul>
+                <li><strong>独享施咒</strong> (魔力值唯一)，按数值大到小<span style="color:var(--emerald)">优先挑选</span>纯色牌。</li>
+                <li><strong>魔力反噬</strong> (数字重复)，排在所有独享玩家之后挑选。</li>
+                <li><strong>反噬内排序：</strong>按场上<span style="color:var(--gold)">最大独享玩家</span>所在位置的<span style="color:var(--gold)">顺时针</span>依次挑选。</li>
+            </ul>
+            <h4>3. 全面失控 (流局)</h4>
+            <ul>
+                <li>若全部发生反噬，本轮直接流局，无人能挑选纯色牌。</li>
+                <li>魔力牌化为灰烬，直接开启下一轮。</li>
+            </ul>
+            <h4>4. 家族纯色牌 (套装奖励)</h4>
+            <ul>
+                <li>对手获得的纯色牌将公开颜色，但分值隐藏。</li>
+                <li>集齐 <strong>3件</strong> 同色：额外 +5 威望</li>
+                <li>集齐 <strong>4件</strong> 同色：额外 +10 威望</li>
+                <li>集齐 <strong>5件</strong> 同色：额外 +20 威望</li>
+            </ul>
+        </div>
+
+        <div id="main-content">
+            <header>纯血巫师牌 (在线博弈)</header>
+            <div class="round-indicator" id="round-display">轮次: 1 / 5</div>
+            <div id="game-board">
+                <!-- 槽位 2 (上方玩家) -->
+                <div id="player-area-2" class="player-area">
+                    <div class="player-info"><span id="name-2">等待中...</span> | 威望: <span class="score-display" id="score-2">0</span></div>
+                    <div class="inventory-container" id="inventory-2"></div>
+                    <div class="card-container" id="hand-2"></div>
+                </div>
+                <!-- 槽位 1 (左侧玩家) -->
+                <div id="player-area-1" class="player-area">
+                    <div class="player-info"><span id="name-1">等待中...</span> | 威望: <span class="score-display" id="score-1">0</span></div>
+                    <div class="inventory-container" id="inventory-1"></div>
+                    <div class="card-container" id="hand-1"></div>
+                </div>
+                <!-- 槽位 3 (右侧玩家) -->
+                <div id="player-area-3" class="player-area">
+                    <div class="player-info"><span id="name-3">等待中...</span> | 威望: <span class="score-display" id="score-3">0</span></div>
+                    <div class="inventory-container" id="inventory-3"></div>
+                    <div class="card-container" id="hand-3"></div>
+                </div>
+                <!-- 中央区域 -->
+                <div id="center-zone">
+                    <h3 style="margin-top:0; margin-bottom:15px; color:var(--gold-dim);">本轮现世的纯色牌</h3>
+                    <div class="card-container" id="loot-zone"></div>
+                    <div id="action-log"></div>
+                </div>
+                <!-- 槽位 0 (玩家自己) -->
+                <div id="player-area-0" class="player-area">
+                    <div class="player-info"><span id="name-0">你</span> | 威望: <span class="score-display" id="score-0">0</span></div>
+                    <div class="inventory-container" id="inventory-0"></div>
+                    <div class="card-container" id="hand-0"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        let myGlobalIndex = -1; // 0, 1, 2, or 3
+        let currentGameState = null;
+
+        const COLOR_MAP = {
+            'red': { class: 'red', gem: 'gem-red' },
+            'yellow': { class: 'yellow', gem: 'gem-yellow' },
+            'blue': { class: 'blue', gem: 'gem-blue' }
+        };
+
+        // 获取该服务器玩家在我本地UI的哪个槽位 (0:下, 1:左, 2:上, 3:右)
+        function getUISlot(serverIndex) {
+            return (serverIndex - myGlobalIndex + 4) % 4;
+        }
+
+        socket.on('log', (data) => {
+            if(data.msg.includes("正在匹配中")) {
+                document.getElementById('lobby-msg').innerText = data.msg;
+            } else {
+                const logBox = document.getElementById('action-log');
+                logBox.innerHTML += `<p style="color:${data.color}">${data.msg}</p>`;
+                logBox.scrollTop = logBox.scrollHeight;
+            }
+        });
+
+        socket.on('gameState', (state) => {
+            document.getElementById('lobby-overlay').style.display = 'none';
+            currentGameState = state;
+            myGlobalIndex = state.myIndex;
+
+            document.getElementById('round-display').innerText = `轮次: ${state.round} / 5`;
+
+            // 渲染四个玩家
+            state.players.forEach(p => {
+                let slot = getUISlot(p.playerIndex);
+                document.getElementById(`name-${slot}`).innerText = slot === 0 ? "你 (纯血家主)" : p.name;
+                document.getElementById(`score-${slot}`).innerText = p.score;
+                
+                // 渲染宝石
+                const invContainer = document.getElementById(`inventory-${slot}`);
+                invContainer.innerHTML = '';
+                p.collected.forEach(item => {
+                    const gem = document.createElement('div');
+                    gem.className = `color-gem ${COLOR_MAP[item.color].gem}`;
+                    invContainer.appendChild(gem);
+                });
+
+                // 渲染手牌
+                const handContainer = document.getElementById(`hand-${slot}`);
+                handContainer.innerHTML = '';
+                
+                if (slot === 0) {
+                    // 渲染自己手牌
+                    [1, 2, 3, 4, 5, 6].forEach(val => {
+                        const cardDiv = document.createElement('div');
+                        cardDiv.className = 'card';
+                        
+                        if (!state.myHand.includes(val) && state.myPlayed !== val) {
+                            cardDiv.classList.add('used');
+                            cardDiv.innerText = val;
+                        } else if (state.myPlayed === val) {
+                            cardDiv.classList.add('played');
+                            cardDiv.innerText = val;
+                        } else {
+                            cardDiv.innerText = val;
+                            if (state.phase === 'WAITING_FOR_CARDS' && state.myPlayed === null) {
+                                cardDiv.classList.add('interactive');
+                                cardDiv.onclick = () => socket.emit('playCard', val);
+                            }
+                        }
+                        handContainer.appendChild(cardDiv);
+                    });
+                } else {
+                    // 渲染别人手牌 (只能看数量和背板，结算时翻开)
+                    for (let i=0; i<p.handCount; i++) {
+                        const cardDiv = document.createElement('div');
+                        cardDiv.className = 'card hidden';
+                        handContainer.appendChild(cardDiv);
+                    }
+                    if (p.played !== null) {
+                        const cardDiv = document.createElement('div');
+                        cardDiv.className = 'card played reveal-anim';
+                        if (p.played === 'HIDDEN') {
+                            cardDiv.classList.add('hidden');
+                        } else {
+                            cardDiv.innerText = p.played;
+                        }
+                        handContainer.appendChild(cardDiv);
+                    }
+                }
+            });
+
+            // 高亮正在挑选的人
+            document.querySelectorAll('.player-area').forEach(el => el.classList.remove('active-picker'));
+            if (state.phase === 'PICKING' && state.pickQueue.length > 0) {
+                let currentPickerServerIndex = state.pickQueue[state.currentPickerIndex];
+                let activeSlot = getUISlot(currentPickerServerIndex);
+                document.getElementById(`player-area-${activeSlot}`).classList.add('active-picker');
+            }
+
+            // 渲染中央藏品
+            const lootZone = document.getElementById('loot-zone');
+            lootZone.innerHTML = '';
+            state.currentLoot.forEach((item, idx) => {
+                const card = document.createElement('div');
+                if (item === null) {
+                    card.className = `loot-card taken`;
+                } else {
+                    card.className = `loot-card ${COLOR_MAP[item.color].class}`;
+                    card.innerHTML = `+${item.value}`;
+                    
+                    // 如果轮到我挑，激活点击
+                    if (state.phase === 'PICKING') {
+                        let currentPickerServerIndex = state.pickQueue[state.currentPickerIndex];
+                        if (currentPickerServerIndex === myGlobalIndex) {
+                            card.classList.add('selectable');
+                            card.onclick = () => socket.emit('pickLoot', idx);
+                        }
+                    }
+                }
+                lootZone.appendChild(card);
+            });
+        });
+    </script>
+</body>
+</html>
